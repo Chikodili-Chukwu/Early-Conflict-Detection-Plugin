@@ -1,20 +1,23 @@
 <!-- Plugin Configuration File: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
 <idea-plugin>
     <!-- Unique identifier of the plugin. It should be FQN, cannot be changed between the plugin versions. -->
-    <id>org.example.FileOne</id>
+    <id>com.chikodili.earlyconflictdetection</id>
 
     <!-- Public plugin name should be written in Title Case.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/best-practices-for-listing.html#plugin-name -->
-    <name>FileOne</name>
+    <name>Early Conflict Detection</name>
 
     <!-- A displayed Vendor name or Organization ID displayed on the Plugins Page. -->
-    <vendor url="https://www.yourcompany.com">YourCompany</vendor>
+    <vendor>Chikodili Chukwu</vendor>
 
     <!-- Description of the plugin displayed on the Plugin Page and IDE Plugin Manager.
          Guidelines: https://plugins.jetbrains.com/docs/marketplace/best-practices-for-listing.html#plugin-description -->
     <description><![CDATA[
-        Enter short description for your plugin here.<br>
-        <em>most HTML tags may be used</em>
+        Warns you early when a teammate pushes changes to the same lines you are editing,
+        before it turns into a merge conflict.<br>
+        Checks origin/main every 60 seconds and compares it with your local changes.
+        HIGH warning: same or neighbouring lines. LOW warning: same file, different lines.
+        Only line numbers, author names and times are read from git; file contents never leave your computer.
     ]]></description>
 
     <!-- Product and plugin compatibility requirements.
@@ -25,9 +28,9 @@
     <!-- Extensions defined by the plugin.
          Read more: https://plugins.jetbrains.com/docs/intellij/plugin-extension-points.html -->
     <extensions defaultExtensionNs="com.intellij">
-        <toolWindow id="MyToolWindow" factoryClass="org.example.fileone.MyToolWindowFactory"
-                    icon="AllIcons.Toolwindows.ToolWindowPalette"/>
         <editorFactoryDocumentListener implementation="com.chikodili.earlyconflictdetection.LocalChangeTracker"/>
+        <postStartupActivity implementation="com.chikodili.earlyconflictdetection.ConflictCheckStartup"/>
+        <notificationGroup id="Early Conflict Detection" displayType="BALLOON"/>
     </extensions>
 
 </idea-plugin>
