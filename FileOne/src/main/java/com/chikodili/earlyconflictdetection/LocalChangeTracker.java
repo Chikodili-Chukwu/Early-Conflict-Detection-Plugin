@@ -18,7 +18,7 @@ public class LocalChangeTracker implements DocumentListener {
     public void documentChanged(@NotNull DocumentEvent event) {
         Document document = event.getDocument();
         VirtualFile file = FileDocumentManager.getInstance().getFile(document);
-        if (file == null) {
+        if (file == null || !file.isInLocalFileSystem()) {
             return;
         }
         int offset = event.getOffset();
@@ -50,8 +50,8 @@ public class LocalChangeTracker implements DocumentListener {
         return files;
     }
 
-    static Map<String, Set<Integer>> getLocalChanges(File repo) throws Exception {
-        String mergeBase = RemoteChangeRetriever.runGit(repo, "merge-base", "HEAD", "origin/main").trim();
+    static Map<String, Set<Integer>> getLocalChanges(File repo, String branch) throws Exception {
+        String mergeBase = RemoteChangeRetriever.runGit(repo, "merge-base", "HEAD", branch).trim();
         return RemoteChangeRetriever.parseDiff(RemoteChangeRetriever.diff(repo, mergeBase));
     }
 }

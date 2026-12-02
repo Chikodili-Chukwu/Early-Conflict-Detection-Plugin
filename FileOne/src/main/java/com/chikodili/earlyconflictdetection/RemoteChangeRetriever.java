@@ -5,6 +5,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 public class RemoteChangeRetriever {
+
+    record PushSummary(int commits, Map<String, Set<String>> filesByAuthor) {}
+
     static String runGit(File repoFolder, String... args) throws Exception {
         List<String> command = new ArrayList<>();
         command.add("git");
@@ -71,18 +74,97 @@ public class RemoteChangeRetriever {
         return runGit(repo, args.toArray(new String[0]));
     }
 
-    static Map<String, Set<Integer>> getRemoteChanges(File repo) throws Exception {
+    static void fetch(File repo) throws Exception {
         runGit(repo, "fetch", "origin");
-        return parseDiff(diff(repo, "HEAD...origin/main"));
     }
 
-    static String lastRemoteAuthor(File repo, String file) throws Exception {
-        String out = runGit(repo, "log", "-1", "--format=%an, %ar", "HEAD..origin/main", "--", file).trim();
-        return out.isEmpty() ? "a teammate" : out;
+    static String remoteBranch(File repo) throws Exception {
+        try {
+            return runGit(repo, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").trim();
+        } catch (Exception notSet) {
+            for (String candidate : List.of("origin/main", "origin/master")) {
+                try {
+                    runGit(repo, "rev-parse", "--verify", "--quiet", candidate);
+                    return candidate;
+                } catch (Exception notFound) {
+                }
+            }
+            throw new Exception("no origin/main or origin/master branch to watch");
+        }
+    }
+
+    static Map<String, Set<Integer>> getRemoteChanges(File repo, String branch) throws Exception {
+        return parseDiff(diff(repo, "HEAD..." + branch));
+    }
+
+    static String latestCommit(File repo, String branch) throws Exception {
+        return runGit(repo, "rev-parse", branch).trim();
+    }
+
+    static String remoteAuthors(File repo, String branch, String file) throws Exception {
+        String out = runGit(repo, "log", "--format=%an|%ar", "HEAD.." + branch, "--", file).trim();
+        if (out.isEmpty()) {
+            return "A teammate";
+        }
+        Set<String> names = new LinkedHashSet<>();
+        String latest = null;
+        for (String line : out.split("\\R")) {
+            String[] parts = line.split("\\|", 2);
+            names.add(parts[0]);
+            if (latest == null && parts.length > 1) {
+                latest = parts[1];
+            }
+        }
+        return String.join(", ", names) + " (" + latest + ")";
+    }
+
+    static PushSummary newPushes(File repo, String sinceCommit, String branch) throws Exception {
+        String range = (sinceCommit == null ? "HEAD" : sinceCommit) + ".." + branch;
+        String me = myName(repo);
+        String out = runGit(repo, "-c", "core.quotePath=false", "log", "--format=@@%an", "--name-only", range);
+
+        Map<String, Set<String>> filesByAuthor = new LinkedHashMap<>();
+        int commits = 0;
+        String author = null;
+        for (String line : out.split("\\R")) {
+            if (line.startsWith("@@")) {
+                author = line.substring(2);
+                if (author.equals(me)) {
+                    author = null;
+                    continue;
+                }
+                filesByAuthor.computeIfAbsent(author, a -> new TreeSet<>());
+                commits++;
+            } else if (author != null && !line.isBlank()) {
+                filesByAuthor.get(author).add(line);
+            }
+        }
+        return new PushSummary(commits, filesByAuthor);
+    }
+
+    static String fileAt(File repo, String branch, String file) {
+        try {
+            return runGit(repo, "show", branch + ":" + file);
+        } catch (Exception notThere) {
+            return "";
+        }
+    }
+
+    private static String myName(File repo) {
+        try {
+            return runGit(repo, "config", "user.name").trim();
+        } catch (Exception notSet) {
+            return "";
+        }
     }
 
     public static void main(String[] args) throws Exception {
-        File repo = new File("/Users/chikodilichukwu/Documents/GitHub/Early-Conflict-Detection-Plugin");
-        System.out.println(getRemoteChanges(repo));
+        File repo = new File(args.length > 0 ? args[0]
+                : "/Users/chikodilichukwu/Documents/GitHub/Early-Conflict-Detection-Plugin");
+        fetch(repo);
+        String branch = remoteBranch(repo);
+        System.out.println("branch: " + branch);
+        System.out.println("remote changes: " + getRemoteChanges(repo, branch));
+        System.out.println("new pushes: " + newPushes(repo, null, branch));
     }
 }

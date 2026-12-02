@@ -1,5 +1,6 @@
 package com.chikodili.earlyconflictdetection;
 
+import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
@@ -21,37 +22,59 @@ import java.util.concurrent.TimeUnit;
 public final class ConflictCheckService implements Disposable {
 
     static final int CHECK_EVERY_SECONDS = 2;
-    static final int FETCH_EVERY_SECONDS = 60;
+    static final int FETCH_EVERY_SECONDS = 10;
+    static final String LAST_SEEN_KEY = "earlyconflictdetection.lastSeenCommit";
 
-    private final File repo;
+    private final Project project;
     private final ConflictResults results;
+    private File repo;
+    private String branch;
     private Map<String, Set<Integer>> remoteChanges = Map.of();
     private long lastFetch = 0;
     private boolean compareAfterSave = false;
+    private String lastProblem = null;
+    private String lastConflicts = null;
     private ScheduledFuture<?> timer;
 
     public ConflictCheckService(Project project) {
-        this.repo = new File(project.getBasePath());
+        this.project = project;
         this.results = new ConflictResults(project);
     }
 
     void start() {
+        String basePath = project.getBasePath();
+        if (basePath == null) {
+            return;
+        }
+        try {
+            repo = new File(RemoteChangeRetriever.runGit(new File(basePath), "rev-parse", "--show-toplevel").trim());
+        } catch (Exception notGit) {
+            System.out.println("[check] " + basePath + " is not a git repository, nothing to watch");
+            return;
+        }
         System.out.println("[check] started for " + repo);
         timer = AppExecutorUtil.getAppScheduledExecutorService()
                 .scheduleWithFixedDelay(this::check, 0, CHECK_EVERY_SECONDS, TimeUnit.SECONDS);
     }
 
     private void check() {
-        try {
-            boolean fetched = false;
-            long now = System.currentTimeMillis();
-            if (now - lastFetch >= FETCH_EVERY_SECONDS * 1000L) {
-                lastFetch = now;
-                remoteChanges = RemoteChangeRetriever.getRemoteChanges(repo);
+        boolean fetched = false;
+        long now = System.currentTimeMillis();
+        if (now - lastFetch >= FETCH_EVERY_SECONDS * 1000L) {
+            lastFetch = now;
+            try {
+                fetchRemote();
                 fetched = true;
-                System.out.println("[check] fetched, remote changes: " + remoteChanges);
+                lastProblem = null;
+            } catch (Throwable e) {
+                report(e);
             }
+        }
+        if (branch == null) {
+            return;
+        }
 
+        try {
             Set<String> edited = LocalChangeTracker.takeEditedFiles(repo.getPath());
             if (!edited.isEmpty()) {
                 saveFiles(edited);
@@ -63,19 +86,57 @@ public final class ConflictCheckService implements Disposable {
             }
             compareAfterSave = false;
 
-            Map<String, Set<Integer>> localChanges = LocalChangeTracker.getLocalChanges(repo);
+            Map<String, Set<Integer>> localChanges = LocalChangeTracker.getLocalChanges(repo, branch);
             List<ConflictAnalyzer.Conflict> conflicts = ConflictAnalyzer.analyze(localChanges, remoteChanges);
-            System.out.println("[check] local changes: " + localChanges + "  conflicts: " + conflicts);
-            results.show(conflicts, repo);
+            String description = "local changes: " + localChanges + "  conflicts: " + conflicts;
+            if (!description.equals(lastConflicts)) {
+                System.out.println("[check] " + description);
+                lastConflicts = description;
+            }
+            results.show(conflicts, repo, branch);
 
         } catch (Throwable e) {
-            System.out.println("Conflict check skipped: " + e);
-            e.printStackTrace(System.out);
+            report(e);
+        }
+    }
+
+    private void fetchRemote() throws Exception {
+        RemoteChangeRetriever.fetch(repo);
+        branch = RemoteChangeRetriever.remoteBranch(repo);
+        Map<String, Set<Integer>> latest = RemoteChangeRetriever.getRemoteChanges(repo, branch);
+        if (!latest.equals(remoteChanges)) {
+            System.out.println("[check] remote changes on " + branch + ": " + latest);
+        }
+        remoteChanges = latest;
+        summarizeNewPushes();
+    }
+
+    private void summarizeNewPushes() throws Exception {
+        PropertiesComponent saved = PropertiesComponent.getInstance(project);
+        String newest = RemoteChangeRetriever.latestCommit(repo, branch);
+        String lastSeen = saved.getValue(LAST_SEEN_KEY);
+        if (newest.equals(lastSeen)) {
+            return;
+        }
+        RemoteChangeRetriever.PushSummary summary;
+        try {
+            summary = RemoteChangeRetriever.newPushes(repo, lastSeen, branch);
+        } catch (Exception unknownCommit) {
+            summary = RemoteChangeRetriever.newPushes(repo, null, branch);
+        }
+        saved.setValue(LAST_SEEN_KEY, newest);
+        results.showSummary(summary, branch);
+    }
+
+    private void report(Throwable e) {
+        String problem = String.valueOf(e.getMessage()).trim();
+        if (!problem.equals(lastProblem)) {
+            System.out.println("Conflict check skipped: " + problem);
+            lastProblem = problem;
         }
     }
 
     private void saveFiles(Set<String> paths) {
-        if (paths.isEmpty()) return;
         ApplicationManager.getApplication().invokeLater(() -> {
             FileDocumentManager documents = FileDocumentManager.getInstance();
             for (String path : paths) {

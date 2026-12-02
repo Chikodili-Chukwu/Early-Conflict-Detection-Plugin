@@ -15,8 +15,10 @@
     <description><![CDATA[
         Warns you early when a teammate pushes changes to the same lines you are editing,
         before it turns into a merge conflict.<br>
-        Checks origin/main every 60 seconds and compares it with your local changes.
+        Checks the remote's main branch every 10 seconds and compares it with your local changes.
         HIGH warning: same or neighbouring lines. LOW warning: same file, different lines.
+        Each warning has a Show diff button, and new teammate commits are summarised when they arrive
+        or when you come back after being away.
         Only line numbers, author names and times are read from git; file contents never leave your computer.
     ]]></description>
 
