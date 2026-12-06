@@ -32,7 +32,7 @@
     <extensions defaultExtensionNs="com.intellij">
         <editorFactoryDocumentListener implementation="com.chikodili.earlyconflictdetection.LocalChangeTracker"/>
         <postStartupActivity implementation="com.chikodili.earlyconflictdetection.ConflictCheckStartup"/>
-        <notificationGroup id="Early Conflict Detection" displayType="BALLOON"/>
+        <notificationGroup id="Early Conflict Detection" displayType="STICKY_BALLOON"/>
     </extensions>
 
 </idea-plugin>

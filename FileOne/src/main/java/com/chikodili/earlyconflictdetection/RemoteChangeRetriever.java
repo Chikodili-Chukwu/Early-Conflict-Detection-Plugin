@@ -101,6 +101,10 @@ public class RemoteChangeRetriever {
         return runGit(repo, "rev-parse", branch).trim();
     }
 
+    static String latestCommitFor(File repo, String branch, String file) throws Exception {
+        return runGit(repo, "log", "-1", "--format=%H", "HEAD.." + branch, "--", file).trim();
+    }
+
     static String remoteAuthors(File repo, String branch, String file) throws Exception {
         String out = runGit(repo, "log", "--format=%an|%ar", "HEAD.." + branch, "--", file).trim();
         if (out.isEmpty()) {

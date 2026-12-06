@@ -50,8 +50,30 @@ public class LocalChangeTracker implements DocumentListener {
         return files;
     }
 
+    static Set<String> changedFiles(File repo) throws Exception {
+        String out = RemoteChangeRetriever.runGit(repo, "status", "--porcelain", "-z", "--untracked-files=no");
+        Set<String> files = new TreeSet<>();
+        String[] entries = out.split("\0");
+        for (int i = 0; i < entries.length; i++) {
+            String entry = entries[i];
+            if (entry.length() < 4) {
+                continue;
+            }
+            char staged = entry.charAt(0);
+            files.add(entry.substring(3));
+            if (staged == 'R' || staged == 'C') {
+                i++;
+            }
+        }
+        return files;
+    }
+
     static Map<String, Set<Integer>> getLocalChanges(File repo, String branch) throws Exception {
         String mergeBase = RemoteChangeRetriever.runGit(repo, "merge-base", "HEAD", branch).trim();
+        String head = RemoteChangeRetriever.runGit(repo, "rev-parse", "HEAD").trim();
+        if (head.equals(mergeBase) && changedFiles(repo).isEmpty()) {
+            return Map.of();
+        }
         return RemoteChangeRetriever.parseDiff(RemoteChangeRetriever.diff(repo, mergeBase));
     }
 }

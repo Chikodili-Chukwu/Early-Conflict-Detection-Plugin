@@ -18,6 +18,7 @@ import java.io.File;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,27 +27,40 @@ import java.util.concurrent.ConcurrentHashMap;
 public class ConflictResults {
 
     static final String GROUP_ID = "Early Conflict Detection";
-    static final Duration WAIT_BETWEEN_WARNINGS = Duration.ofMinutes(5);
     static final Duration SNOOZE = Duration.ofMinutes(30);
     static final int MAX_AUTHORS_IN_SUMMARY = 5;
     static final int MAX_FILES_PER_AUTHOR = 4;
 
     private final Project project;
-    private final Map<String, Instant> quietUntil = new ConcurrentHashMap<>();
+    private final Map<String, String> lastShown = new ConcurrentHashMap<>();
+    private final Map<String, Instant> snoozedUntil = new ConcurrentHashMap<>();
 
     public ConflictResults(Project project) {
         this.project = project;
     }
 
     void show(List<ConflictAnalyzer.Conflict> conflicts, File repo, String branch) {
+        Set<String> stillConflicting = new HashSet<>();
         for (ConflictAnalyzer.Conflict conflict : conflicts) {
-            String key = conflict.file() + "|" + conflict.priority();
+            String file = conflict.file();
+            stillConflicting.add(file);
             Instant now = Instant.now();
-            Instant quiet = quietUntil.get(key);
-            if (quiet != null && now.isBefore(quiet)) {
+            Instant snoozed = snoozedUntil.get(file);
+            if (snoozed != null && now.isBefore(snoozed)) {
                 continue;
             }
-            quietUntil.put(key, now.plus(WAIT_BETWEEN_WARNINGS));
+
+            String latestPush;
+            try {
+                latestPush = RemoteChangeRetriever.latestCommitFor(repo, branch, file);
+            } catch (Exception e) {
+                latestPush = "";
+            }
+            String situation = conflict.priority() + "|" + latestPush;
+            if (situation.equals(lastShown.get(file))) {
+                continue;
+            }
+            lastShown.put(file, situation);
 
             String who;
             try {
@@ -73,15 +87,16 @@ public class ConflictResults {
                     .getNotificationGroup(GROUP_ID)
                     .createNotification(title, StringUtil.escapeXmlEntities(message), type);
             notification.addAction(NotificationAction.createSimple(
-                    "Show diff", () -> showDiff(repo, branch, conflict.file())));
+                    "Show diff", () -> showDiff(repo, branch, file)));
             notification.addAction(NotificationAction.createSimpleExpiring(
-                    "Snooze 30 min", () -> quietUntil.put(key, Instant.now().plus(SNOOZE))));
+                    "Snooze 30 min", () -> snoozedUntil.put(file, Instant.now().plus(SNOOZE))));
             System.out.println("[warning] " + title);
             notification.notify(project);
         }
+        lastShown.keySet().retainAll(stillConflicting);
     }
 
-    void showSummary(RemoteChangeRetriever.PushSummary summary, String branch) {
+    void showSummary(RemoteChangeRetriever.PushSummary summary, String title) {
         if (summary.commits() == 0) {
             return;
         }
@@ -94,7 +109,6 @@ public class ConflictResults {
             lines.add(StringUtil.escapeXmlEntities(entry.getKey() + ": " + shortList(entry.getValue())));
         }
 
-        String title = summary.commits() + (summary.commits() == 1 ? " new commit on " : " new commits on ") + branch;
         Notification notification = NotificationGroupManager.getInstance()
                 .getNotificationGroup(GROUP_ID)
                 .createNotification(title, String.join("<br>", lines), NotificationType.INFORMATION);

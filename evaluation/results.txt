@@ -1,0 +1,30 @@
+Early Conflict Detection plugin - prototype evaluation results (2026-12-03)
+Produced by run_evaluation.sh (git 2.43, Java 21, local bare remote: network time not included)
+
+1. Accuracy: plugin prediction vs. real git merge (14 scenarios)
+1 Same line (12 vs 12)                     | HIGH  | CONFLICT
+2 Neighbouring lines (12 vs 13)            | HIGH  | CONFLICT
+3 One line apart (12 vs 14)                | LOW   | merged cleanly
+4 Far apart (5 vs 20)                      | LOW   | merged cleanly
+5 Different files                          | NONE  | merged cleanly
+6 A deletes line 12, B edits 12            | HIGH  | CONFLICT
+7 A inserts after 12, B edits 12           | HIGH  | CONFLICT
+8 A inserts after 12, B edits 14           | LOW   | merged cleanly
+9 B edits block 10-15, A edits 20          | LOW   | merged cleanly
+10 Both add same new file                  | HIGH  | CONFLICT
+11 A renames file, B edits it              | NONE  | merged cleanly
+12 Spaces in file name, same line          | HIGH  | CONFLICT
+13 First vs last line (1 vs 25)            | LOW   | merged cleanly
+14 Identical change on same line           | HIGH  | merged cleanly
+=> 13/14 correct; 7/7 real conflicts flagged HIGH; 1 false alarm (scenario 14)
+
+2. Cost of one check (40 files x 300 lines, n=50)
+remote+local check: median 45 ms, p95 53 ms, max 115 ms
+local-only check:   median 14 ms, p95 23 ms, max 28 ms
+
+3. Push-to-detection time (15 pushes at random times, plugin timing: check every 2 s, fetch every 10 s)
+latencies (s): [0.5, 0.6, 0.6, 1.1, 2.2, 2.6, 3.2, 4.9, 5.2, 5.5, 6.9, 7.4, 8.4, 8.6, 9.1]
+min 0.5 s, median 4.9 s, mean 4.4 s, max 9.1 s; within 10 s: 15/15
+
+4. In the IntelliJ sandbox (from idea.log): project opened -> first conflict warning
+0.18 s, 0.39 s, 0.47 s after the plugin started (3 runs, 1-2 Dec 2026)

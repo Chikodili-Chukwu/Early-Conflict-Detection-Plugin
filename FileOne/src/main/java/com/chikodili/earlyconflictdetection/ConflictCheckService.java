@@ -1,7 +1,7 @@
 package com.chikodili.earlyconflictdetection;
 
-import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.editor.Document;
@@ -12,6 +12,8 @@ import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.util.concurrency.AppExecutorUtil;
 
 import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,7 +25,7 @@ public final class ConflictCheckService implements Disposable {
 
     static final int CHECK_EVERY_SECONDS = 2;
     static final int FETCH_EVERY_SECONDS = 10;
-    static final String LAST_SEEN_KEY = "earlyconflictdetection.lastSeenCommit";
+    static final long DIGEST_EVERY_MILLIS = 3 * 60 * 60 * 1000L;
 
     private final Project project;
     private final ConflictResults results;
@@ -109,12 +111,14 @@ public final class ConflictCheckService implements Disposable {
         }
         remoteChanges = latest;
         summarizeNewPushes();
+        sendDigestIfDue();
     }
 
     private void summarizeNewPushes() throws Exception {
-        PropertiesComponent saved = PropertiesComponent.getInstance(project);
+        Path lastSeenFile = Path.of(PathManager.getSystemPath(), "early-conflict-detection",
+                Integer.toHexString(repo.getAbsolutePath().hashCode()) + ".txt");
         String newest = RemoteChangeRetriever.latestCommit(repo, branch);
-        String lastSeen = saved.getValue(LAST_SEEN_KEY);
+        String lastSeen = Files.exists(lastSeenFile) ? Files.readString(lastSeenFile).trim() : null;
         if (newest.equals(lastSeen)) {
             return;
         }
@@ -124,8 +128,37 @@ public final class ConflictCheckService implements Disposable {
         } catch (Exception unknownCommit) {
             summary = RemoteChangeRetriever.newPushes(repo, null, branch);
         }
-        saved.setValue(LAST_SEEN_KEY, newest);
-        results.showSummary(summary, branch);
+        Files.createDirectories(lastSeenFile.getParent());
+        Files.writeString(lastSeenFile, newest);
+        results.showSummary(summary, summary.commits()
+                + (summary.commits() == 1 ? " new commit on " : " new commits on ") + branch);
+    }
+
+    private void sendDigestIfDue() throws Exception {
+        Path digestFile = Path.of(PathManager.getSystemPath(), "early-conflict-detection",
+                Integer.toHexString(repo.getAbsolutePath().hashCode()) + "-digest.txt");
+        String newest = RemoteChangeRetriever.latestCommit(repo, branch);
+        long now = System.currentTimeMillis();
+        Files.createDirectories(digestFile.getParent());
+        if (!Files.exists(digestFile)) {
+            Files.writeString(digestFile, newest + "\n" + now);
+            return;
+        }
+        String[] saved = Files.readString(digestFile).trim().split("\\R");
+        String since = saved[0];
+        long lastDigest = saved.length > 1 ? Long.parseLong(saved[1]) : 0;
+        if (now - lastDigest < DIGEST_EVERY_MILLIS) {
+            return;
+        }
+        RemoteChangeRetriever.PushSummary summary;
+        try {
+            summary = RemoteChangeRetriever.newPushes(repo, since, branch);
+        } catch (Exception unknownCommit) {
+            summary = RemoteChangeRetriever.newPushes(repo, null, branch);
+        }
+        Files.writeString(digestFile, newest + "\n" + now);
+        results.showSummary(summary, "Summary: " + summary.commits()
+                + (summary.commits() == 1 ? " commit" : " commits") + " on " + branch + " in the last 3 hours");
     }
 
     private void report(Throwable e) {
